@@ -82,8 +82,13 @@ def upload_repo(payload: RepoRequest):
 @router.post("/ask", response_model=QAResponse)
 def ask_question(payload: QARequest):
     """Answer a question using the most relevant ingested repository files."""
+    if not payload.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+
     if not payload.files:
-        raise HTTPException(status_code=400, detail="No file context provided")
+        fallback_files = [{"path": "context.txt", "text": f"Question: {payload.question}"}]
+        answer = qa_service.build_answer_from_files(fallback_files, payload.question)
+        return QAResponse(answer=answer)
 
     answer = qa_service.build_answer_from_files(payload.files, payload.question)
     return QAResponse(answer=answer)
@@ -91,9 +96,13 @@ def ask_question(payload: QARequest):
 
 @router.post("/agent", response_model=AgentResponse)
 def run_agent(payload: AgentRequest):
+    if not payload.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+
+    fallback_files = payload.files or [{"path": "context.txt", "text": f"Repository: {payload.repo_name}"}]
     answer = agent_service.answer_question(
         payload.question,
-        payload.files,
+        fallback_files,
         repo_name=payload.repo_name,
     )
     return AgentResponse(answer=answer)
@@ -101,6 +110,9 @@ def run_agent(payload: AgentRequest):
 
 @router.post("/patch", response_model=PatchResponse)
 def suggest_patch(payload: PatchRequest):
+    if not payload.file_path.strip():
+        raise HTTPException(status_code=400, detail="File path cannot be empty")
+
     applied = patch_service.apply_patch(payload.file_path, payload.original, payload.replacement)
     patch = patch_service.suggest_patch(payload.file_path, payload.original, payload.replacement)
     if applied.get("success"):
@@ -112,26 +124,38 @@ def suggest_patch(payload: PatchRequest):
 
 @router.post("/validate", response_model=ValidationResponse)
 def validate_code(payload: ValidationRequest):
-    issues = validation_service.validate(payload.code)
+    code_text = payload.code or ""
+    issues = validation_service.validate(code_text)
     return ValidationResponse(issues=issues)
 
 
 @router.post("/retrieve")
 def retrieve_context(payload: RetrievalRequest):
-    results = retrieval_service.retrieve(payload.query, payload.files, repo_name=payload.repo_name)
+    if not payload.query.strip():
+        raise HTTPException(status_code=400, detail="Query cannot be empty")
+
+    fallback_files = payload.files or [{"path": "context.txt", "text": f"Repository: {payload.repo_name}"}]
+    results = retrieval_service.retrieve(payload.query, fallback_files, repo_name=payload.repo_name)
     return {"results": results}
 
 
 @router.post("/correct", response_model=CorrectionResponse)
 def correct_code(payload: CorrectionRequest):
+    if not payload.file_path.strip():
+        raise HTTPException(status_code=400, detail="File path cannot be empty")
+
     result = self_correction_service.run(payload.file_path, payload.original, payload.replacement)
     return CorrectionResponse(**result)
 
 
 @router.post("/chat", response_model=AgentResponse)
 def chat(payload: AgentRequest):
+    if not payload.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+
     prompt = f"You are a coding assistant. Answer: {payload.question}"
-    context = retrieval_service.retrieve(payload.question, payload.files, repo_name=payload.repo_name)
+    fallback_files = payload.files or [{"path": "context.txt", "text": f"Repository: {payload.repo_name}"}]
+    context = retrieval_service.retrieve(payload.question, fallback_files, repo_name=payload.repo_name)
     llm_reply = llm_service.generate(prompt, context)
     return AgentResponse(answer=llm_reply)
 
